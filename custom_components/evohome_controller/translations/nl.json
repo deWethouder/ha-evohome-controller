@@ -223,6 +223,9 @@
               "EvoTouch regelt": "EvoTouch regelt"
             }
           },
+          "reden_uitschakeling": {
+            "name": "Reden uitschakeling"
+          },
           "laatste_opdracht_pct": {
             "name": "Laatste opdracht (%)"
           },

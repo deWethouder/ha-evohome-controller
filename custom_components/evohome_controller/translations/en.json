@@ -223,6 +223,9 @@
               "EvoTouch regelt": "EvoTouch in control"
             }
           },
+          "reden_uitschakeling": {
+            "name": "Reason forwarding was disabled"
+          },
           "laatste_opdracht_pct": {
             "name": "Last command (%)"
           },
