@@ -59,7 +59,7 @@ class Transfer(unittest.IsolatedAsyncioTestCase):
         mqtt.async_publish.reset_mock()
         self.rt = rt = NS(settings=dict(enabled=True, manual={"01":dict(target=22)}, week=WEEK),
                           hass=NS(config=NS(time_zone="UTC"),services=NS(async_call=AsyncMock())),
-                          site=SITE, topic="test/tx", closed=False, reopened={}, notify=Mock(),
+                          site=SITE, topic="test/tx", closed=False, reopened={}, notify=Mock(), startup_listen_until=0,
                           windows={z:dict(opened=[]) for z in NAMES})
         async def save(**changes):
             rt.settings.update(json.loads(json.dumps(changes)))
@@ -97,6 +97,61 @@ class Transfer(unittest.IsolatedAsyncioTestCase):
 
     def messages(self):
         return [json.loads(c.args[2])["msg"].split() for c in mqtt.async_publish.await_args_list]
+
+    async def test_restart_listens_for_full_cycle_after_subscribing(self):
+        for controller_source in (None, "mqtt", "log"):
+            with self.subTest(controller_source=controller_source):
+                self.setup_log()
+                hass = self.rt.hass
+                hass.config.path = lambda path: path
+                hass.bus = Mock()
+                hass.states = NS(get=lambda key: None)
+                hass.config_entries = NS(async_get_entry=lambda key: NS(state=NS(value="loaded")))
+                site = dict(self.rt.site, directory=str(self.rt.directory))
+                self.packet(10, "-42 I --- 22:000001 --:------ 22:000001 30C9 003 000715")
+                self.packet(8, "-42 I --- 04:000001 --:------ 04:000001 30C9 003 000710")
+                controller_frame = f"-42 I --- {CTL} --:------ {CTL} 1F09 003 FF073F"
+
+                async def subscribe(*args, **kwargs):
+                    self.now += 12
+                    return Mock()
+
+                def echo(hass, topic, body, **opts):
+                    self.packet(0, "... " + json.loads(body)["msg"])
+
+                with (patch.object(runtime, "time", self.clock),
+                      patch.object(demand, "time", self.clock),
+                      patch.object(mqtt, "async_subscribe", subscribe, create=True),
+                      patch.object(mqtt, "async_publish", AsyncMock(side_effect=echo))):
+                    rt = runtime.Local(hass, NS(data=site))
+                    rt.store = NS(async_load=AsyncMock(return_value=dict(
+                        enabled=True, follow_touch=False, radiator_pending=True, manual={}, week=WEEK
+                    )), async_save=AsyncMock())
+                    await rt.load()
+                    self.assertEqual(rt.startup_listen_until, NOW + 12 + 185.5)
+
+                    self.now = NOW + 12 + 185.25
+                    if controller_source == "mqtt":
+                        await rt.receive(NS(retain=False, payload=json.dumps({"msg": controller_frame})))
+                    elif controller_source == "log":
+                        self.packet(0, controller_frame)
+                    await rt.tick(None)
+                    await rt.demand.send(0)
+                    self.assertFalse(self.messages())
+                    self.assertEqual(rt.demand.pending, controller_source is None)
+                    self.assertEqual(rt.touch.active, controller_source is not None)
+
+                    self.now = NOW + 12 + 185.5
+                    await rt.tick(None)
+                    codes = [packet[5] for packet in self.messages()]
+                    if controller_source is None:
+                        self.assertEqual(rt.status, "actief")
+                        self.assertEqual(codes, ["1F09", "2309", "30C9", "0008"])
+                    else:
+                        self.assertTrue(rt.touch.active)
+                        self.assertTrue(rt.settings["follow_touch"])
+                        self.assertTrue({"1F09", "2309", "0008"}.isdisjoint(codes))
+
 
     async def test_primary_replay(self):
         self.setup_log()
@@ -507,6 +562,7 @@ class Transfer(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.rt.settings["follow_touch"])
         self.assertFalse(self.rt.settings["radiator_handover_pending"])
         self.assertEqual(self.rt.settings["manual"],{})
+
 
 
 if __name__=="__main__":

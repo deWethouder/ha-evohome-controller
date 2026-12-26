@@ -14,7 +14,8 @@ Mode reads use `2349` at least five seconds apart and at least 30 seconds apart 
 
 ## Returning to HA
 
-- **Local start** requires a loaded RAMSES CC entry, an enabled local transmitter, no recent controller after the applicable cutoff and at least two distinct known RF sources in 420 seconds, or one for a single-zone system.
+- **Startup and restart.** HA listens for one full 185.5-second synchronization cycle after subscribing to gateway MQTT. It can detect EvoTouch and enter follower mode during this time. Transmissions from the integration wait until the cycle ends.
+- **Local start** also requires a loaded RAMSES CC entry, an enabled local transmitter, no recent controller after the applicable cutoff and at least two distinct known RF sources in 420 seconds, or one for a single-zone system.
 - **Normal path** probes the first sorted zone after 255 and 345 seconds of silence. Each probe must produce an exact gateway echo. Allow at least 30 seconds between attempts and 15 seconds after the second echo. HA waits for 420 seconds of silence, sufficient independent sources and RF traffic less than 180 seconds old.
 - **Fast path** requires two valid requests from the same paired HR92 within 90 seconds, at least five seconds apart, after the last controller sighting and restart boundary. Eligible requests are zone name `0004`, synchronization `1F09`, time `313F` and recognized `0100` queries. Ordinary announcements never count. At least two valid devices must be heard within the short window. After five seconds without a response, HA sends a separate `2349` probe. Takeover can occur 5–15 seconds after its verified echo if the controller remains silent.
 - **Abort** on new physical controller traffic. Loss of the RAMSES entry or all known devices resets normal checks. Poor RF reception can delay takeover. Silence alone is insufficient.

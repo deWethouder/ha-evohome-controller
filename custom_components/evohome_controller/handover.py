@@ -2,6 +2,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+SYNC_INTERVAL = 185.5
 QUIET = 420
 CONFIRMED_TTL = 2*QUIET+60
 
