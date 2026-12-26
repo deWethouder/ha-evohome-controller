@@ -130,4 +130,6 @@ De tests gebruiken fictieve apparaten, tijdelijke bestanden en nagebootste HA- e
 
 De export is gericht op nieuwe installaties. Vaste adressen, privévergelijkingssensoren, de installatiespecifieke migratie en de daaraan gekoppelde Recorder-meetdienst zijn weggelaten. De labels en kaartnamen zijn generiek. Namen van zones komen bij installatie uit het eigen RAMSES-schema. Beide JS-assets `panel.js` en `extras.js` zijn meegeleverd. De huidige dashboardregistratie gebruikt `week.js`.
 
-Er is geen afzonderlijke opensourcelicentie toegekend.
+## Licentie en bijdragen
+
+De projectcode, documentatie en eigen afbeeldingen zijn beschikbaar onder de [MIT-licentie](LICENSE). Afhankelijkheden van derden behouden hun eigen licenties. Zie [Bijdragen](CONTRIBUTING.md) om problemen te melden of wijzigingen voor te stellen.

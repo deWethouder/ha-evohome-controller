@@ -68,4 +68,8 @@ English is the default. Select Dutch in your Home Assistant profile for Dutch ca
 
 Run `python3 -B -m unittest discover -s tests` from the repository root. Tests use synthetic inputs. They do not prove compatibility with a specific RF gateway, firmware or heating installation.
 
-This distribution targets new installations. Site-specific migration code, private sensor mappings and the original installation's Recorder collector are omitted. No separate open-source licence has been granted.
+This distribution targets new installations. Site-specific migration code, private sensor mappings and the original installation's Recorder collector are omitted.
+
+## License and contributions
+
+The project code, documentation and original artwork are available under the [MIT License](LICENSE). Third-party dependencies retain their own licenses. See [Contributing](CONTRIBUTING.md) to report bugs or submit changes.
