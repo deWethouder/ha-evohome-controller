@@ -1,4 +1,4 @@
-# Evohome Controller 1.6.4
+# Evohome Controller 1.6.5
 
 [English](README.md) · **Nederlands**
 
