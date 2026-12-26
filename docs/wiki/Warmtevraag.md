@@ -22,7 +22,7 @@ Een open raam dwingt lokaal 5 °C af. Bij sluiten kan een nog geldige lokale wij
 De doorgegeven waarde is het **maximum** van de geldige knopvragen. De code telt geen percentages op en mengt de HCE80-vraag niet bij. `radiator_demand.calculate` past per knop de volgende filters toe.
 
 1. Zoek de gekoppelde zone. Verwerp een ontbrekende kamer, open raam of ontbrekende actuele temperatuur.
-2. Controleer de 3150-waarde op 0–100% en een leeftijd van 0 tot minder dan 1.200 s.
+2. Controleer of de `3150`-waarde tussen 0 en 100% ligt en jonger is dan 41 minuten. Een HR92 herhaalt een ongewijzigde vraag doorgaans na ongeveer 20 minuten. De grens biedt ruimte voor één gemist bericht en variatie in het interval. Als een knop stilvalt, vervalt zijn laatst bruikbare vraag 41 minuten na dat bericht.
 3. Bij één knop valt een positieve vraag weg zodra de meting het doel bereikt of overschrijdt. Bij meerdere knoppen moet de betrokken knop een geldige eigen temperatuur hebben en moet de vraag van op of na de doelwijziging zijn. Het gemiddelde onderdrukt dan niet zelfstandig de vraag.
 4. Bij een handmatig doel vervallen vragen die ouder zijn dan de wijziging. Zonder geldige vragen is de uitkomst nul.
 
