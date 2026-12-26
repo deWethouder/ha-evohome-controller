@@ -214,8 +214,9 @@ class Monitor:
                 state=dict(at=state.get("at",floor),blocked=True)
             states[z]=state
         if (not rt.settings.get("follow_touch") or rt.settings.get("radiator_pending")
-                or previous!=states or rt.settings["manual"]):
-            await rt.demand.save(follow_touch=True,radiator_pending=False,manual={},touch_zones=states)
+                or rt.settings.get("radiator_handover_pending") or previous!=states or rt.settings["manual"]):
+            await rt.demand.save(follow_touch=True,radiator_pending=False,radiator_handover_pending=False,
+                                 manual={},touch_zones=states)
         if not rt.settings["enabled"] or rt.closed or now-self.last>=QUIET:
             self.replay.clear()
         if ready and publish and self.fast_echo is None:
@@ -246,9 +247,12 @@ class Monitor:
                     command["until"]=switches[z]["next"]
             # Ignore only controller records already examined before this decision.
             boundary=max(cutoff(rt.settings,now),t)
-            await rt.demand.save(follow_touch=False,touch_cutoff=boundary,local_since=now,manual=manual,touch_zones={})
+            initial_demand = bool(rt.settings.get("radiators") and rt.site.get("relay") and rt.site.get("heads"))
+            await rt.demand.save(follow_touch=False,touch_cutoff=boundary,local_since=now,manual=manual,
+                                 touch_zones={},radiator_handover_pending=initial_demand)
             if self.generation!=generation or rt.closed:
-                await rt.demand.save(follow_touch=True,local_since=self.resume_at,manual={},touch_zones=states)
+                await rt.demand.save(follow_touch=True,local_since=self.resume_at,manual={},touch_zones=states,
+                                     radiator_handover_pending=False)
                 return True
             self.reset_fast(now)
             self.replay.clear()

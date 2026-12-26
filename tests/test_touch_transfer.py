@@ -169,6 +169,60 @@ class Transfer(unittest.IsolatedAsyncioTestCase):
         self.packet(0,f"-45 W --- {CTL} 04:000001 --:------ 2309 003 010640")
         self.assertTrue(await self.step())
 
+    async def test_first_demand_after_takeover(self):
+        for forwarding, fresh, expected in ((True, False, "FC00"),
+                                             (True, True, "FC64"),
+                                             (False, False, None)):
+            with self.subTest(forwarding=forwarding, fresh=fresh):
+                self.prepare_fast()
+                rt = self.rt
+                rt.touch = self.m
+                rt.site.update(relay="13:900003", heads={"04:000001": "01"})
+                rt.settings.update(radiators=forwarding, radiator_pending=True)
+                rt.hass.bus = Mock()
+                rt.hass.states = NS(get=lambda key:None)
+                rt.hass.config_entries = NS(async_get_entry=lambda key:NS(state=NS(value="loaded")))
+                rt.store = NS(async_save=AsyncMock())
+                rt.sync_cancel = None
+                rt.tick = AsyncMock()
+                rt.demand = demand.Demand(rt)
+                rt.demand.start()
+                report = f"-42 I --- 04:000001 --:------ {CTL} 3150 002 0164"
+                self.packet(9, report)
+                self.packet(8, self.rq)
+                self.packet(0, "... " + self.probe_msg)
+
+                def echo(hass, topic, body, **opts):
+                    self.packet(0, "... " + json.loads(body)["msg"])
+
+                with (patch.object(runtime, "time", self.clock),
+                      patch.object(demand, "time", self.clock),
+                      patch.object(mqtt, "async_publish", AsyncMock(side_effect=echo))):
+                    self.assertTrue(await self.step())
+                    self.assertFalse(rt.demand.pending)
+                    self.assertFalse(await self.step(6))
+                    self.assertEqual(rt.settings["radiator_handover_pending"], forwarding)
+
+                    # Restore from saved settings before the first local broadcast.
+                    rt.demand = demand.Demand(rt)
+                    rt.demand.start()
+                    rt.observed = {}
+                    await rt.demand.update(valid=False)
+                    self.assertTrue(all(packet[5] != "0008" for packet in self.messages()))
+
+                    self.now += 1
+                    if fresh:
+                        self.packet(0, report)
+                    await runtime.Local.update(rt, True)
+                    self.assertEqual(rt.status, "actief")
+                    await rt.demand.update(valid=True)
+                    await rt.demand.update(valid=True)
+
+                    commands = [packet[-1] for packet in self.messages() if packet[5] == "0008"]
+                self.assertEqual(commands, [] if expected is None else [expected])
+                self.assertFalse(rt.settings["radiator_handover_pending"])
+                self.assertEqual(rt.settings["radiator_pending"], expected == "FC64")
+
     async def test_hr92_questions(self):
         for question in ("1F09 001 00","313F 001 00","0100 005 006E6CFFFF","0100 001 00"):
             with self.subTest(question=question):
@@ -379,15 +433,20 @@ class Transfer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.rt.settings["manual"]["00"]["target"],19)
 
     async def test_return_during_save(self):
+        self.rt.settings["radiators"] = True
+        self.rt.site = dict(SITE, relay="13:900003", heads={"04:000001": "01"})
         save=self.rt.demand.save
         async def collision(**changes):
             await save(**changes)
-            if not changes["follow_touch"]:self.m.detect(NOW)
+            if not changes["follow_touch"]:
+                self.assertTrue(changes["radiator_handover_pending"])
+                self.m.detect(NOW)
         self.rt.demand.save=collision
         p={}
         add(p,NOW-425,"00076C02FFFFFF")
         self.assertTrue(await self.takeover(p))
         self.assertTrue(self.rt.settings["follow_touch"])
+        self.assertFalse(self.rt.settings["radiator_handover_pending"])
         self.assertEqual(self.rt.settings["manual"],{})
 
 

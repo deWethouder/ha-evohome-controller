@@ -120,6 +120,12 @@ class Demand:
         self.active=calculate(rt.site,rt.rooms,rt.observed,time.time()) if valid else {}
         ready=valid and not self.stopping and (self.enabled or self.testing) and rt.settings["enabled"]
         v=max(self.active.values(),default=0) if ready else 0
+        if ready and self.enabled and rt.settings.get("radiator_handover_pending"):
+            # Once local RF is confirmed, use the normal echo and retry path for the first command.
+            await self.save(radiator_handover_pending=False, radiator_pending=True)
+            self.pending = True
+            self.last = None
+            self.next_try = 0
         if not v and not self.pending:
             self.status="geen vraag" if ready else "uit"
             return
