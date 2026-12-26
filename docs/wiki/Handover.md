@@ -4,7 +4,7 @@
 
 ## When EvoTouch returns
 
-A received controller frame on MQTT or in the packet log makes the active HA controller yield. A gateway echo cannot establish presence. The integration stops local zone broadcasts, cancels the radiator test and clears local overrides and pending local demand. A previously enabled continuous radiator feature may resume after HA takes control again.
+A received controller frame on MQTT or in the packet log makes the active HA controller yield. A gateway echo cannot establish presence. The integration stops local zone broadcasts, cancels the radiator test and clears local overrides and pending local demand. When HA takes control again and local radio transmission is confirmed, enabled radiator forwarding sends the current eligible demand. It sends zero if no eligible valve asks for heat after the takeover. The gateway echo confirms receipt of the transmitted packet. Check relay behavior separately.
 
 The screen can retain previous readings and targets for up to 180 seconds while the first reports arrive. Check the climate attribute `wacht_op_evotouch`. Display values do not become confirmed overrides. Each field is replaced independently.
 
