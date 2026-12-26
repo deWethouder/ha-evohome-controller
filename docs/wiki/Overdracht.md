@@ -6,7 +6,7 @@
 
 ## Van lokale regeling naar volgen
 
-Bij een nieuwe configuratie is de zender uit. De eerste update bij het laden draait zonder publicatie. De opgeslagen stand van de regeling en `follow_touch` blijven bij een herstart behouden. Ingeschakeld betekent dat de integratie zelf tussen rollen kan wisselen.
+Bij een nieuwe configuratie is de zender uit. Na het abonneren op gateway-MQTT luistert HA bij elke start en herstart eerst één volledige synchronisatiecyclus van 185,5 seconden. HA kan in die tijd de EvoTouch herkennen en de volgstand kiezen. De integratie zendt pas na de luisterperiode. De opgeslagen stand van de regeling en `follow_touch` blijven bij een herstart behouden. Ingeschakeld betekent dat de integratie zelf tussen rollen kan wisselen.
 
 1. `Monitor.detect` reageert op echte ontvangst van het gekozen controlleradres via MQTT of het pakketlog. De lokale doelreeks wordt ongeldig, een proef stopt en actieve radiatorvragen worden gewist. De weergave kan nog maximaal 180 s eerdere waarden tonen. Controleer `wacht_op_evotouch` om overgenomen schermwaarden te herkennen.
 2. Bij volgen worden lokale handmatige wijzigingen en de openstaande lokale radiatornulmelding gewist. HA laat de regeling aan de EvoTouch. Een eerder ingeschakelde continue radiatorfunctie kan na lokale hervatting opnieuw actief worden.
@@ -15,7 +15,7 @@ Bij een nieuwe configuratie is de zender uit. De eerste update bij het laden dra
 
 ## Wanneer hervat HA?
 
-**Verlies van ontvangst kan op afwezigheid lijken.** Gebruik deze logica nooit als enige beveiliging tegen twee regelaars. De langzame en snelle controles gelden voor een eerder gevolgde controller. Bij een nieuwe lokale start zonder waargenomen controller doorloopt HA deze controles niet eerst.
+**Verlies van ontvangst kan op afwezigheid lijken.** Gebruik deze logica nooit als enige beveiliging tegen twee regelaars. De langzame en snelle controles gelden voor een eerder gevolgde controller. Bij een lokale start zonder waargenomen controller geldt de luisterperiode hierboven. De overnamecontroles beginnen als HA de EvoTouch waarneemt.
 
 | Pad | Voorwaarden en volgorde |
 | --- | --- |

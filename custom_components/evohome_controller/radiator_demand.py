@@ -80,6 +80,7 @@ class Demand:
 
     async def send(self,value):
         rt=self.rt
+        if time.monotonic() < rt.startup_listen_until:return
         if getattr(getattr(rt,"touch",None),"active",False):return
         ctl=rt.site["controller"]
         job=rt.hass.async_add_executor_job

@@ -7,7 +7,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.event import async_track_time_interval,async_call_later
 from homeassistant.exceptions import HomeAssistantError
 from datetime import timedelta
-from .handover import cutoff
+from .handover import SYNC_INTERVAL, cutoff
 from .local_zones import controller_present,inspect,received,plan,frames,require,number
 _LOG=logging.getLogger(__name__)
 from .topology import fresh
@@ -27,6 +27,7 @@ class Local:
         self.windows={}
         self.reopened={}
         self.status="opstarten"
+        self.startup_listen_until = float("inf")
         self.last=0
         self.due=0
         self.sent=None
@@ -55,6 +56,7 @@ class Local:
         self.touch.resume_at=self.settings.get("local_since",0)
         if self.touch.active:self.touch.quiet_since=time.monotonic()
         self.unsubscribe=await mqtt.async_subscribe(self.hass,self.site["topic"]+"/rx",self.receive,qos=0)
+        self.startup_listen_until = time.monotonic() + SYNC_INTERVAL
         await self.tick(None,False)
         self.cancel=async_track_time_interval(self.hass,self.tick,timedelta(seconds=5))
     def stop(self):
@@ -88,6 +90,7 @@ class Local:
         try:
             a=json.loads(message.payload)["msg"].split()
             if self.touch.mqtt(a) or self.touch.active:return
+            if time.monotonic() < self.startup_listen_until:return
             if len(a)==9:a=a[1:]
             if len(a)!=8 or a[0]!="RQ" or a[2] not in HEADS or a[3]!=ID:return
             if a[4:]!=["--:------","1F09","001","00"]:return
@@ -108,6 +111,8 @@ class Local:
         if value is not None and not (number(value,5,22) and value*2==int(value*2)):
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="choose_5_22_c_in_steps_of_0_5_c")
         async with self.lock:
+            if time.monotonic() < self.startup_listen_until:
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="local_transmitter_paused")
             if self.touch.active:
                 await self.touch.forward(z,value)
                 return
@@ -127,6 +132,7 @@ class Local:
     async def tick(self,_,publish=True):
         if self.closed or self.lock.locked():return
         async with self.lock:
+            publish = publish and time.monotonic() >= self.startup_listen_until
             before=self.status
             try:
                 async with asyncio.timeout(16):await self.update(publish)
@@ -173,7 +179,9 @@ class Local:
         if ctl and points["touch_seen"][0]>cutoff(self.settings,now):
             await self.collision()
             return
-        if not publish or self.closed:return
+        if not publish or self.closed:
+            if time.monotonic() < self.startup_listen_until:self.status="opstarten"
+            return
         ram=self.hass.config_entries.async_get_entry(self.site["ram_entry"])
         if not ram or ram.state.value!="loaded":
             self.status="RAMSES CC niet beschikbaar"
@@ -207,7 +215,7 @@ class Local:
         require(not expected,"RF echo")
         self.sent=payload[1]
         if sync and not self.closed:
-            self.due=mono+185.5
+            self.due=mono+SYNC_INTERVAL
             if self.sync_cancel:self.sync_cancel()
             self.sync_cancel=async_call_later(self.hass,max(.1,self.due-time.monotonic()+.03),self.tick)
         self.last=time.time()
