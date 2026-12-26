@@ -59,8 +59,11 @@ class Radiators(Radio):
     @property
     def extra_state_attributes(self):
         d=self.rt.demand
-        return dict(status="EvoTouch regelt" if self.rt.touch.active else d.status,laatste_opdracht_pct=None if self.rt.touch.active else d.last,
+        attributes = dict(status="EvoTouch regelt" if self.rt.touch.active else d.status,laatste_opdracht_pct=None if self.rt.touch.active else d.last,
             vraag_per_knop=d.active,relais=self.rt.site.get("relay"),
             nulmelding_nodig=d.pending,proef_resterend_s=max(0,round(d.until-time.monotonic())))
+        if not self.test:
+            attributes["reden_uitschakeling"] = d.disabled_reason
+        return attributes
     async def set_enabled(self,value):
         await self.rt.demand.set_mode(value,self.test)

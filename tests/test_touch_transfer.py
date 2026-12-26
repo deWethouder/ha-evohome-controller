@@ -1,4 +1,5 @@
 """Offline role changes using synthetic controller frames and in-memory storage."""
+import asyncio
 import contextlib
 from datetime import datetime, timezone
 from tempfile import TemporaryDirectory
@@ -18,9 +19,10 @@ package = ModuleType("isolated_touch")
 package.__path__ = [str(ROOT / "custom_components" / "evohome_controller")]
 mqtt = NS(async_publish=AsyncMock())
 registry = Mock()
+persistent_notification = Mock()
 with patch.dict(sys.modules, {
     package.__name__: package,
-    "homeassistant.components": NS(mqtt=mqtt,websocket_api=Mock()),
+    "homeassistant.components": NS(mqtt=mqtt, websocket_api=Mock(), persistent_notification=persistent_notification),
     "homeassistant.const": Mock(),
     "homeassistant.helpers.event": Mock(),
     "homeassistant.helpers.storage": Mock(),
@@ -212,6 +214,63 @@ class Transfer(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(await self.step(6))
                 self.assertIsNone(self.m.fast_echo)
                 self.assertLessEqual(len(self.messages()),1)
+
+    async def test_radiator_echo_lockout_survives_zero_and_restart(self):
+        rt = self.rt
+        rt.settings["radiators"] = True
+        rt.site = dict(SITE, relay="13:900003", heads={"04:900004": "00"})
+        rt.lock = asyncio.Lock()
+        rt.status = "actief"
+        rt.tick = AsyncMock()
+        rt.store = NS(async_save=AsyncMock())
+        rt.directory = None
+        rt.hass.bus = Mock()
+        rt.hass.async_add_executor_job = AsyncMock(return_value=[])
+        persistent_notification.reset_mock()
+        radiator = demand.Demand(rt)
+
+        with (patch.object(demand, "controller_present", AsyncMock(return_value=False)),
+              patch.object(demand.asyncio, "sleep", AsyncMock())):
+            with self.assertLogs(demand.LOG, level="WARNING") as logs:
+                await radiator.send(50)
+            self.assertIn("forwarding disabled", logs.output[0])
+            self.assertFalse(radiator.enabled)
+            self.assertTrue(radiator.pending)
+            self.assertEqual(radiator.disabled_reason, "No gateway radio echo")
+            persistent_notification.async_create.assert_called_once()
+
+            await radiator.send(0)
+            persistent_notification.async_create.assert_called_once()
+            rt.hass.async_add_executor_job.return_value = [
+                (NOW, "...", demand.packet(CTL, 0).split()),
+            ]
+            await radiator.send(0)
+            self.assertEqual(radiator.status, "radio-echo")
+            self.assertFalse(radiator.pending)
+            self.assertEqual(radiator.disabled_reason, "No gateway radio echo")
+            persistent_notification.async_dismiss.assert_not_called()
+
+        restarted = demand.Demand(rt)
+        restarted.start()
+        self.assertEqual(persistent_notification.async_create.call_count, 2)
+        self.assertFalse(restarted.enabled)
+        self.assertEqual(restarted.disabled_reason, "No gateway radio echo")
+        await restarted.set_mode(False, test=False)
+        self.assertTrue(restarted.echo_lockout)
+        rt.status = "zender uit"
+        with (patch.object(demand, "HomeAssistantError", return_value=RuntimeError()),
+              self.assertRaises(RuntimeError)):
+            await restarted.set_mode(True, test=False)
+        self.assertTrue(restarted.echo_lockout)
+        persistent_notification.async_dismiss.assert_not_called()
+
+        rt.status = "actief"
+        await restarted.set_mode(True, test=False)
+        self.assertTrue(restarted.enabled)
+        self.assertIsNone(restarted.disabled_reason)
+        persistent_notification.async_dismiss.assert_called_once_with(
+            rt.hass, demand.ECHO_NOTIFICATION_ID
+        )
 
     async def test_send_guards(self):
         self.prepare_fast()

@@ -28,7 +28,7 @@ HA forwards the **highest eligible radiator demand**. It does not add percentage
 
 The optional three-minute test requires active local control, a bound relay and radiator heads. It forwards existing eligible demand only. The integration stores a pending flag before positive transmission. Unchanged positive demand repeats after 300 seconds. Changed positive values wait at least 30 seconds between confirmations.
 
-When demand disappears, a pending request triggers zero without the usual positive delay. An exact gateway echo clears the pending zero. The echo check allows 12 waits of 250 ms plus read time. The update timeout is six seconds. A failed echo check can stop forwarding. A shutdown cannot guarantee zero after a crash, lost gateway or returning controller.
+When demand disappears, a pending request triggers zero without the usual positive delay. An exact gateway echo clears the pending zero. The echo check allows 12 waits of 250 ms plus read time. The update timeout is six seconds. An echo timeout while forwarding is enabled switches it off, logs a warning and creates a Home Assistant notification. The forwarding switch shows the reason until you manually turn forwarding back on, even if a later zero demand is confirmed or Home Assistant restarts. A shutdown cannot guarantee zero after a crash, lost gateway or returning controller.
 
 | Symptom | Check |
 | --- | --- |

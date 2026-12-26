@@ -4,14 +4,16 @@ import asyncio
 import json
 import logging
 import time
-from homeassistant.components import mqtt
+from homeassistant.components import mqtt, persistent_notification
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.exceptions import HomeAssistantError
+from .language import text
 from .local_zones import controller_present, received, number
 
 LOG=logging.getLogger(__name__)
 MAX_AGE=1200
 TEST_SECONDS=180
+ECHO_NOTIFICATION_ID = f"{DOMAIN}_radiator_echo"
 
 def calculate(site,rooms,points,now):
     result={}
@@ -48,6 +50,35 @@ class Demand:
     def start(self):
         self.cancel=self.rt.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP,self.shutdown)
         self.pending=bool(self.rt.settings.get("radiator_pending"))
+        if self.echo_lockout:
+            self.notify_echo_lockout()
+
+    @property
+    def echo_lockout(self):
+        return bool(self.rt.settings.get("radiator_echo_lockout"))
+
+    @property
+    def disabled_reason(self):
+        if self.echo_lockout:
+            return text(self.rt.hass, "No gateway radio echo", "Geen radio-echo van de gateway")
+        return None
+
+    def notify_echo_lockout(self):
+        hass = self.rt.hass
+        persistent_notification.async_create(
+            hass,
+            text(
+                hass,
+                "The gateway did not echo a radiator demand command. Check the RAMSES gateway "
+                "and MQTT connection, then manually turn radiator demand forwarding back on.",
+                "De gateway gaf geen radio-echo op een radiatorvraagcommando. Controleer de "
+                "RAMSES-gateway en MQTT-verbinding en schakel de doorgifte daarna handmatig weer in.",
+            ),
+            title=text(hass, "Evohome: radiator demand forwarding disabled",
+                       "Evohome: doorgifte radiatorvraag uitgeschakeld"),
+            notification_id=ECHO_NOTIFICATION_ID,
+        )
+
     async def shutdown(self,event=None):
         self.stopping=True
         async with self.rt.lock:
@@ -74,7 +105,11 @@ class Demand:
                 self.until=time.monotonic()+TEST_SECONDS if on else 0
             else:
                 if on and self.until:raise HomeAssistantError(translation_domain=DOMAIN, translation_key="stop_the_test_first")
-                await self.save(radiators=on)
+                if on and self.echo_lockout:
+                    await self.save(radiators=True, radiator_echo_lockout=False)
+                    persistent_notification.async_dismiss(rt.hass, ECHO_NOTIFICATION_ID)
+                else:
+                    await self.save(radiators=on)
             if not self.enabled and not self.testing and self.pending:await self.send(0)
         await rt.tick(None)
 
@@ -111,7 +146,10 @@ class Demand:
         self.status="geen radio-echo"
         self.last=None
         self.until=0
-        if self.enabled:await self.save(radiators=False)
+        if self.enabled:
+            await self.save(radiators=False, radiator_echo_lockout=True)
+            LOG.warning("Radiator demand forwarding disabled because the gateway did not echo a command")
+            self.notify_echo_lockout()
 
     async def update(self,valid):
         rt=self.rt
