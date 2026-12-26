@@ -1,5 +1,7 @@
 """Synthetic frames only. Reuse the isolated module loader with mocked HA and MQTT."""
-from unittest import TestCase
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase, TestCase
+from unittest.mock import AsyncMock, patch
 from test_touch_transfer import CTL, SITE, NOW, demand, zones
 
 
@@ -28,9 +30,47 @@ class Packets(TestCase):
         room = dict(window=False, current=18, target=20, manual=False)
         def calculate(age):
             return demand.calculate(site, {"01": room}, {"demand/"+head: (NOW-age, 50)}, NOW)
-        self.assertEqual(calculate(1199), {head: 50})
-        self.assertFalse(calculate(1200))
+        # A report can arrive just over 40 minutes later if one repeat was lost.
+        self.assertEqual(calculate(1208), {head: 50})
+        self.assertEqual(calculate(2415), {head: 50})
+        self.assertEqual(calculate(2459), {head: 50})
+        self.assertFalse(calculate(2460))
+        self.assertFalse(calculate(-1))
         room["window"] = True
         self.assertFalse(calculate(1))
         room.update(window=False, current=20)
         self.assertFalse(calculate(1))
+
+
+class DemandForwarding(IsolatedAsyncioTestCase):
+    async def test_tolerates_one_missed_repeat_then_expires(self):
+        head = "04:900011"
+        key = "demand/" + head
+        rt = SimpleNamespace(
+            site=dict(SITE, heads={head: "00"}),
+            settings={"radiators": True, "enabled": True},
+            rooms={"00": dict(window=False, current=18, target=20, manual=False)},
+            observed={key: (NOW, 50)},
+        )
+        radiator = demand.Demand(rt)
+        radiator.pending = True
+        radiator.last = 50
+        radiator.at = NOW
+        radiator.send = AsyncMock()
+        now = NOW + 2415
+        clock = SimpleNamespace(time=lambda: now, monotonic=lambda: now)
+
+        with patch.object(demand, "time", clock):
+            await radiator.update(valid=True)
+            radiator.send.assert_awaited_once_with(50)
+
+            radiator.send.reset_mock()
+            rt.observed[key] = (now, 0)
+            await radiator.update(valid=True)
+            radiator.send.assert_awaited_once_with(0)
+
+            radiator.send.reset_mock()
+            rt.observed[key] = (NOW, 50)
+            now = NOW + 2460
+            await radiator.update(valid=True)
+            radiator.send.assert_awaited_once_with(0)

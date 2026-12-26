@@ -10,7 +10,8 @@ from homeassistant.exceptions import HomeAssistantError
 from .local_zones import controller_present, received, number
 
 LOG=logging.getLogger(__name__)
-MAX_AGE=1200
+# HR92 reports unchanged demand about every 20 minutes. Allow one missed report and jitter.
+MAX_DEMAND_AGE = 41 * 60
 TEST_SECONDS=180
 
 def calculate(site,rooms,points,now):
@@ -19,7 +20,7 @@ def calculate(site,rooms,points,now):
         t,d=points.get("demand/"+head,(0,None))
         room=rooms.get(z)
         if not room or room["window"] or room["current"] is None:continue
-        if not (0<=now-t<MAX_AGE and number(d,0,100)):continue
+        if not (0<=now-t<MAX_DEMAND_AGE and number(d,0,100)):continue
         if room.get("multiple"):
             if head not in room["samples"]:continue
             if t<room.get("changed",0):continue

@@ -20,7 +20,7 @@ Closing a window can restore a still-valid local override. Pre-closure demand re
 HA forwards the **highest eligible radiator demand**. It does not add percentages or merge the independent HCE80 request into the transmitted value. For example, 50% from one head and 75% from another yield 75%. A warm zone average alone does not suppress a valid request from a cooler head.
 
 1. Match the head to its configured zone. Reject missing rooms, absent current temperatures and known open windows.
-2. Require a `3150` demand from 0 to 100% less than 1,200 seconds old.
+2. Require a `3150` demand from 0 to 100% less than 41 minutes old. An unchanged HR92 demand is typically reported about every 20 minutes. This allows for one missed repeat and timing variation. If a valve stops reporting, its last applicable demand expires 41 minutes after that report.
 3. For a single head, drop positive demand when the measured temperature reaches the target. For a group, require a valid individual temperature and a request at or after the target change.
 4. Discard reports older than a manual adjustment or a relevant restart boundary. No eligible requests yields zero.
 
