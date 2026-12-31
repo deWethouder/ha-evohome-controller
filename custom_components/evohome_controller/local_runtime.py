@@ -91,6 +91,7 @@ class Local:
         self.answers={}
         self.honeywell_binding = None
         self.round_answers = {}
+        self.round_echoes = {}
         self.demand.start()
         self.touch.active=self.settings.get("follow_touch",False)
         self.touch.resume_at=self.settings.get("local_since",0)
@@ -131,7 +132,12 @@ class Local:
             a=json.loads(message.payload)["msg"].split()
             if self.touch.mqtt(a) or self.touch.active:return
             if time.monotonic() < self.startup_listen_until:return
-            if len(a)==9:a=a[1:]
+            if len(a) == 9:
+                signal, *a = a
+                if signal in ("...", "000"):
+                    echo = self.round_echoes.get(tuple(a))
+                    if echo is not None and not echo.done():
+                        echo.set_result(None)
             if len(a) == 8 and a[5] == "1FC9" and self.honeywell_binding:
                 from .honeywell_pairing import receive as receive_binding
                 await receive_binding(self, a)
@@ -168,25 +174,45 @@ class Local:
         if self.status != "actief" or now - self.round_answers.get(key, -1) < 0.4:
             return
         self.round_answers[key] = now
-        # The Round listens only briefly after a request. Repeat its setpoint
-        # once, but keep the zone-parameter response behind the first setpoint.
-        delays = (0, 0.12) if code == "2309" else (0.085,)
-        for delay in delays:
-            if delay:
-                await asyncio.sleep(delay)
-            assignments = self.settings.get("rf_thermostats", {})
-            if (self.closed or self.touch.active or not self.settings["enabled"]
-                    or self.status != "actief" or assignments.get(zone) != source):
-                return
-            if await controller_present(self, time.time()):
-                return
-            if self.closed or self.touch.active or not self.settings["enabled"]:
-                return
-            if code == "2309" and delay:
-                reply = round_query_reply(request, self.site["controller"], assignments, self.rooms)
-                if reply is None:
-                    return
+        # Keep the zone configuration behind a setpoint request in the same burst.
+        if code == "000A":
+            await asyncio.sleep(0.085)
+        if not await self.round_can_reply(zone, source):
+            return
+        if code != "2309":
             await mqtt.async_publish(self.hass, self.topic, json.dumps({"msg": reply}), qos=0, retain=False)
+            return
+
+        # A delay between MQTT publishes does not guarantee two spaced RF sends.
+        # Wait for the gateway's first transmit echo before scheduling the repeat.
+        frame = tuple(reply.split())
+        echo = asyncio.get_running_loop().create_future()
+        self.round_echoes[frame] = echo
+        try:
+            await mqtt.async_publish(self.hass, self.topic, json.dumps({"msg": reply}), qos=0, retain=False)
+            try:
+                await asyncio.wait_for(echo, timeout=0.35)
+            except TimeoutError:
+                pass
+            else:
+                await asyncio.sleep(0.08)
+        finally:
+            if self.round_echoes.get(frame) is echo:
+                self.round_echoes.pop(frame, None)
+
+        if not await self.round_can_reply(zone, source):
+            return
+        assignments = self.settings.get("rf_thermostats", {})
+        reply = round_query_reply(request, self.site["controller"], assignments, self.rooms)
+        if reply is not None:
+            await mqtt.async_publish(self.hass, self.topic, json.dumps({"msg": reply}), qos=0, retain=False)
+
+    async def round_can_reply(self, zone, source):
+        if (self.closed or self.touch.active or not self.settings["enabled"]
+                or self.status != "actief" or self.settings.get("rf_thermostats", {}).get(zone) != source):
+            return False
+        return (not await controller_present(self, time.time())
+                and not self.closed and not self.touch.active and self.settings["enabled"])
 
     def notify(self):
         for fn in tuple(self.listeners):fn()

@@ -1,5 +1,7 @@
 """Synthetic frames only. Reuse the isolated module loader with mocked HA and MQTT."""
+import asyncio
 import json
+import time
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, patch
@@ -78,22 +80,55 @@ class DemandForwarding(IsolatedAsyncioTestCase):
 
 
 class RoundReplies(IsolatedAsyncioTestCase):
-    async def test_paired_round_gets_two_replies_per_setpoint_request(self):
+    def setUp(self):
+        super().setUp()
         round_id = "34:100001"
-        request = f"RQ --- {round_id} {CTL} --:------ 2309 001 00".split()
+        self.request = f"RQ --- {round_id} {CTL} --:------ 2309 001 00".split()
         assignments = {"00": round_id}
         rooms = {"00": {"target": 19.5}}
-        self.assertIsNone(runtime.round_query_reply(request, CTL, {"01": round_id}, rooms))
-        reply = runtime.round_query_reply(request, CTL, assignments, rooms)
-        self.assertEqual(reply, f"RP --- {CTL} {round_id} --:------ 2309 003 00079E")
-        local = SimpleNamespace(
-            status="actief", closed=False, round_answers={}, touch=SimpleNamespace(active=False),
+        self.assertIsNone(runtime.round_query_reply(self.request, CTL, {"01": round_id}, rooms))
+        self.reply = runtime.round_query_reply(self.request, CTL, assignments, rooms)
+        self.assertEqual(self.reply, f"RP --- {CTL} {round_id} --:------ 2309 003 00079E")
+        self.local = runtime.Local.__new__(runtime.Local)
+        self.local.__dict__.update(
+            status="actief", closed=False, round_answers={}, round_echoes={}, honeywell_binding=None,
+            startup_listen_until=0, touch=SimpleNamespace(active=False, mqtt=lambda _: False),
             settings={"enabled": True, "rf_thermostats": assignments},
             site=SITE, rooms=rooms, hass=SimpleNamespace(), topic="test",
         )
-        with (patch.object(runtime, "controller_present", AsyncMock(return_value=False)),
-              patch.object(runtime.mqtt, "async_publish", AsyncMock()) as publish):
-            await runtime.Local.answer_round(local, request, reply)
-            await runtime.Local.answer_round(local, request, reply)
-            self.assertEqual([json.loads(call.args[2])["msg"] for call in publish.await_args_list],
-                             [reply, reply])
+        self.sent = []
+        self.first = asyncio.Event()
+        async def publish(hass, topic, payload, **kwargs):
+            self.sent.append((time.monotonic(), json.loads(payload)["msg"]))
+            self.first.set()
+        for module, attribute, replacement in (
+            (runtime, "controller_present", AsyncMock(return_value=False)),
+            (runtime.mqtt, "async_publish", publish),
+        ):
+            mocked = patch.object(module, attribute, replacement)
+            mocked.start()
+            self.addCleanup(mocked.stop)
+
+    async def test_repeat_waits_for_matching_gateway_echo(self):
+        transaction = asyncio.create_task(self.local.answer_round(self.request, self.reply))
+        await asyncio.wait_for(self.first.wait(), 1)
+        await self.local.answer_round(self.request, self.reply)
+        self.assertEqual(len(self.sent), 1)
+        await self.local.receive(SimpleNamespace(
+            retain=False, payload=json.dumps({"msg": "000 " + self.reply.replace("00079E", "0007D0")}),
+        ))
+        self.assertFalse(next(iter(self.local.round_echoes.values())).done())
+        echo_time = time.monotonic()
+        await self.local.receive(SimpleNamespace(
+            retain=False, payload=json.dumps({"msg": "000 " + self.reply}),
+        ))
+        await transaction
+        self.assertEqual([frame for _, frame in self.sent], [self.reply, self.reply])
+        self.assertGreaterEqual(self.sent[1][0] - echo_time, 0.075)
+        self.assertFalse(self.local.round_echoes)
+
+    async def test_missing_echo_still_gets_one_repeat(self):
+        await self.local.answer_round(self.request, self.reply)
+        self.assertEqual([frame for _, frame in self.sent], [self.reply, self.reply])
+        self.assertGreaterEqual(self.sent[1][0] - self.sent[0][0], 0.34)
+        self.assertFalse(self.local.round_echoes)
