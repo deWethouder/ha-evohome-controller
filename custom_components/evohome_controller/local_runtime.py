@@ -1,6 +1,7 @@
 """Controller owned by HA. Never drives the boiler relay directly."""
 from .const import DOMAIN
-import asyncio,json,logging,time
+import asyncio,json,logging,re,time
+from functools import partial
 from pathlib import Path
 from homeassistant.components import mqtt
 from homeassistant.helpers.storage import Store
@@ -8,13 +9,50 @@ from homeassistant.helpers.event import async_track_time_interval,async_call_lat
 from homeassistant.exceptions import HomeAssistantError
 from datetime import timedelta
 from .handover import SYNC_INTERVAL, cutoff
-from .local_zones import controller_present,inspect,received,plan,frames,require,number
+from .local_zones import EMPTY,controller_present,inspect,received,plan,frames,require,number
 _LOG=logging.getLogger(__name__)
 from .topology import fresh
 
 from .radiator_demand import Demand
 from .follower import Monitor,FOLLOW
 from .equipment import contacts
+def round_setpoint(frame, controller, assignments):
+    """Decode a directed setpoint write from a paired Honeywell Round."""
+    if len(frame) != 8:
+        return None
+    verb, _, source, destination, third, code, size, payload = frame
+    if (verb, destination, third, code, size) != ("W", controller, EMPTY, "2309", "003"):
+        return None
+    if not source.startswith("34:") or not re.fullmatch(r"[0-9A-F]{6}", payload):
+        return None
+    zone = payload[:2]
+    value = int(payload[2:], 16)
+    if assignments.get(zone) != source or not 500 <= value <= 2200 or value % 50:
+        return None
+    return zone, value / 100, source
+
+
+def round_query_reply(frame, controller, assignments, rooms):
+    if len(frame) != 8:
+        return None
+    verb, _, source, destination, third, code, size, zone = frame
+    if (verb, destination, third, size) != ("RQ", controller, EMPTY, "001"):
+        return None
+    if not source.startswith("34:") or assignments.get(zone) != source:
+        return None
+    if code == "000A":
+        # Allow local overrides and advertise the HomeController limits, 5–22 °C.
+        payload = zone + "0201F40898"
+    elif code == "2309":
+        target = rooms.get(zone, {}).get("target")
+        if not number(target, 5, 22):
+            return None
+        payload = zone + format(round(target * 100), "04X")
+    else:
+        return None
+    return f"RP --- {controller} {source} {EMPTY} {code} {len(payload)//2:03d} {payload}"
+
+
 class Local:
     def __init__(self,hass,entry):
         self.hass=hass
@@ -51,6 +89,8 @@ class Local:
             self.site["sensors"][self.site["replacement"]]=self.settings["sensor"]
         plan(self.settings["week"],time.time(),{}, {},self.site)
         self.answers={}
+        self.honeywell_binding = None
+        self.round_answers = {}
         self.demand.start()
         self.touch.active=self.settings.get("follow_touch",False)
         self.touch.resume_at=self.settings.get("local_since",0)
@@ -92,6 +132,22 @@ class Local:
             if self.touch.mqtt(a) or self.touch.active:return
             if time.monotonic() < self.startup_listen_until:return
             if len(a)==9:a=a[1:]
+            if len(a) == 8 and a[5] == "1FC9" and self.honeywell_binding:
+                from .honeywell_pairing import receive as receive_binding
+                await receive_binding(self, a)
+                return
+            assignments = self.settings.get("rf_thermostats", {})
+            reply = round_query_reply(a, ID, assignments, self.rooms)
+            if reply:
+                await self.answer_round(a, reply)
+                return
+            command = round_setpoint(a, ID, assignments)
+            if command:
+                try:
+                    await self.change(command[0], command[1], radio_source=command[2])
+                except HomeAssistantError as error:
+                    _LOG.debug("Honeywell-instelling afgewezen: %s", error)
+                return
             if len(a)!=8 or a[0]!="RQ" or a[2] not in HEADS or a[3]!=ID:return
             if a[4:]!=["--:------","1F09","001","00"]:return
         except (KeyError,AttributeError,TypeError,ValueError):return
@@ -105,14 +161,45 @@ class Local:
         if not 1<remain<=186:return
         reply=f"RP --- {ID} {a[2]} --:------ 1F09 003 00{round(remain*10):04X}"
         await mqtt.async_publish(self.hass,self.topic,json.dumps(dict(msg=reply)),qos=0,retain=False)
+    async def answer_round(self, request, reply):
+        source, code, zone = request[2], request[5], request[7]
+        key = source, code
+        now = time.monotonic()
+        if self.status != "actief" or now - self.round_answers.get(key, -1) < 0.4:
+            return
+        self.round_answers[key] = now
+        # The Round listens only briefly after a request. Repeat its setpoint
+        # once, but keep the zone-parameter response behind the first setpoint.
+        delays = (0, 0.12) if code == "2309" else (0.085,)
+        for delay in delays:
+            if delay:
+                await asyncio.sleep(delay)
+            assignments = self.settings.get("rf_thermostats", {})
+            if (self.closed or self.touch.active or not self.settings["enabled"]
+                    or self.status != "actief" or assignments.get(zone) != source):
+                return
+            if await controller_present(self, time.time()):
+                return
+            if self.closed or self.touch.active or not self.settings["enabled"]:
+                return
+            if code == "2309" and delay:
+                reply = round_query_reply(request, self.site["controller"], assignments, self.rooms)
+                if reply is None:
+                    return
+            await mqtt.async_publish(self.hass, self.topic, json.dumps({"msg": reply}), qos=0, retain=False)
+
     def notify(self):
         for fn in tuple(self.listeners):fn()
-    async def change(self,z,value):
+    async def change(self,z,value,*,radio_source=None):
         if value is not None and not (number(value,5,22) and value*2==int(value*2)):
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="choose_5_22_c_in_steps_of_0_5_c")
         async with self.lock:
             if time.monotonic() < self.startup_listen_until:
                 raise HomeAssistantError(translation_domain=DOMAIN, translation_key="local_transmitter_paused")
+            if radio_source is not None and (
+                    self.touch.active or self.settings.get("rf_thermostats", {}).get(z) != radio_source
+                    or await controller_present(self, time.time())):
+                raise HomeAssistantError("De lokale zoneregeling is niet beschikbaar voor de Round.")
             if self.touch.active:
                 await self.touch.forward(z,value)
                 return
@@ -121,10 +208,19 @@ class Local:
                 raise HomeAssistantError(translation_domain=DOMAIN, translation_key="window_open_or_no_recent_temperature_reading")
             cmd=dict(self.settings["manual"])
             if value is None:cmd.pop(z,None)
-            else:cmd[z]=dict(at=time.time(),zone=z,target=value)
+            else:
+                cmd[z] = dict(at=time.time(), zone=z, target=value)
+                if radio_source:
+                    cmd[z]["origin"] = "honeywell_round"
             cfg=dict(self.settings,manual=cmd)
-            await self.store.async_save(cfg)
-            self.settings=cfg
+            if radio_source is None or self.rooms[z]["target"] != value:
+                await self.store.async_save(cfg)
+                self.settings=cfg
+            if radio_source is not None and not self.closed and not self.touch.active and self.settings["enabled"]:
+                controller = self.site["controller"]
+                payload = z + format(round(value * 100), "04X")
+                reply = f"I --- {controller} {radio_source} {EMPTY} 2309 003 {payload}"
+                await mqtt.async_publish(self.hass, self.topic, json.dumps({"msg": reply}), qos=0, retain=False)
         await self.tick(None)
         if self.status!="actief":raise HomeAssistantError(translation_domain=DOMAIN, translation_key="saved_transmission_is_still_unconfirmed")
     async def collision(self):
@@ -159,7 +255,8 @@ class Local:
         if s and s.attributes.get("unit_of_measurement")=="°C":
             try:aw=(s.last_reported.timestamp(),float(s.state))
             except ValueError:pass
-        rows,ctl,seen,echoes,points=await job(inspect,self.directory,now,aw,self.site)
+        scanner = partial(inspect, adopted=self.settings.get("rf_thermostats"))
+        rows,ctl,seen,echoes,points=await job(scanner,self.directory,now,aw,self.site)
         ram=self.hass.config_entries.async_get_entry(self.site["ram_entry"])
         ready=bool(ram and ram.state.value=="loaded")
         previous=self.windows

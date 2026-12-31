@@ -1,8 +1,9 @@
 """Synthetic frames only. Reuse the isolated module loader with mocked HA and MQTT."""
+import json
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, patch
-from test_touch_transfer import CTL, SITE, NOW, demand, zones
+from test_touch_transfer import CTL, SITE, NOW, demand, runtime, zones
 
 
 class Packets(TestCase):
@@ -74,3 +75,25 @@ class DemandForwarding(IsolatedAsyncioTestCase):
             now = NOW + 2460
             await radiator.update(valid=True)
             radiator.send.assert_awaited_once_with(0)
+
+
+class RoundReplies(IsolatedAsyncioTestCase):
+    async def test_paired_round_gets_two_replies_per_setpoint_request(self):
+        round_id = "34:100001"
+        request = f"RQ --- {round_id} {CTL} --:------ 2309 001 00".split()
+        assignments = {"00": round_id}
+        rooms = {"00": {"target": 19.5}}
+        self.assertIsNone(runtime.round_query_reply(request, CTL, {"01": round_id}, rooms))
+        reply = runtime.round_query_reply(request, CTL, assignments, rooms)
+        self.assertEqual(reply, f"RP --- {CTL} {round_id} --:------ 2309 003 00079E")
+        local = SimpleNamespace(
+            status="actief", closed=False, round_answers={}, touch=SimpleNamespace(active=False),
+            settings={"enabled": True, "rf_thermostats": assignments},
+            site=SITE, rooms=rooms, hass=SimpleNamespace(), topic="test",
+        )
+        with (patch.object(runtime, "controller_present", AsyncMock(return_value=False)),
+              patch.object(runtime.mqtt, "async_publish", AsyncMock()) as publish):
+            await runtime.Local.answer_round(local, request, reply)
+            await runtime.Local.answer_round(local, request, reply)
+            self.assertEqual([json.loads(call.args[2])["msg"] for call in publish.await_args_list],
+                             [reply, reply])

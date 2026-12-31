@@ -17,7 +17,7 @@ class Rooms(LovelaceConfig):
         return "yaml"
 
     async def async_get_info(self):
-        return dict(mode=self.mode,views=3)
+        return dict(mode=self.mode,views=4)
 
     async def async_json(self,force=False):
         return cached_json_fragment(await self.async_load(force))
@@ -49,17 +49,25 @@ class Rooms(LovelaceConfig):
         if master:rows.insert(0,dict(type="attribute",entity=master,attribute="regelaar",name=tr("Controller","Regelaar")))
         groups[-1]["cards"].append(dict(type="entities",title=tr("Heating control","Regeling"),entities=rows,show_header_toggle=False))
         groups[-1]["cards"].append(dict(type="custom:evohome-controller-extras"))
+        groups[0]["cards"].insert(0, dict(
+            type="button", name=tr("Pair thermostat", "Thermostaat koppelen"),
+            icon="mdi:thermostat", grid_options={"columns": 12},
+            tap_action=dict(action="navigate", navigation_path=f"/{PATH}/thermostat-pairing"),
+        ))
         return dict(title=TITLE,views=[
             dict(title=tr("Rooms","Kamers"),path="kamers",type="sections",max_columns=2,sections=groups),
             dict(title=tr("Weekly schedule","Weekschema"),path="weekschema",type="panel",cards=[{"type":"custom:evohome-controller-week"}]),
-            dict(title=tr("Settings","Instellingen"),path="instellingen",type="panel",cards=[{"type":"custom:evohome-controller-settings"}])])
+            dict(title=tr("Settings","Instellingen"),path="instellingen",type="panel",cards=[{"type":"custom:evohome-controller-settings"}]),
+            dict(title=tr("Pair thermostat","Thermostaat koppelen"),path="thermostat-pairing",
+                type="panel",subview=True,back_path=f"/{PATH}/kamers",
+                cards=[{"type":"custom:evohome-thermostat-pairing-card"}])])
 
 def register(hass,entry):
     ll=hass.data.get(LOVELACE_DATA)
     if not ll or PATH in ll.dashboards or frontend.async_panel_exists(hass,PATH):return
     dash=Rooms(hass,PATH,dict(title=TITLE,show_in_sidebar=True,require_admin=False,icon="mdi:home-thermometer-outline"))
     dash.entry=entry
-    url=URL+"?v=164"
+    url=URL+"?v=165"
     frontend.add_extra_js_url(hass,url)
     frontend.async_register_built_in_panel(hass,"lovelace",frontend_url_path=PATH,
         sidebar_title=TITLE,sidebar_icon="mdi:home-thermometer-outline",config={"mode":dash.mode})

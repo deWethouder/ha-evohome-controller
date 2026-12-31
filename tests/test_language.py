@@ -76,11 +76,13 @@ class LanguageTests(unittest.IsolatedAsyncioTestCase):
             dash.hass = hass
             dash.entry = NS(entry_id="demo", data={"names": {"00": "Dag"}})
             views = (await dash.async_load())["views"]
-            self.assertEqual([v["path"] for v in views], ["kamers", "weekschema", "instellingen"])
+            self.assertEqual([v["path"] for v in views], ["kamers", "weekschema", "instellingen", "thermostat-pairing"])
             self.assertEqual([v["title"] for v in views],
-                             ["Kamers", "Weekschema", "Instellingen"] if nl
-                             else ["Rooms", "Weekly schedule", "Settings"])
-            tile = views[0]["sections"][0]["cards"][0]
+                             ["Kamers", "Weekschema", "Instellingen", "Thermostaat koppelen"] if nl
+                             else ["Rooms", "Weekly schedule", "Settings", "Pair thermostat"])
+            button, tile = views[0]["sections"][0]["cards"][:2]
+            self.assertEqual(button["tap_action"]["navigation_path"], "/evohome-lokaal/thermostat-pairing")
+            self.assertTrue(views[3]["subview"])
             self.assertEqual(tile["name"], "Dag")
             self.assertEqual(tile["entity"], "climate.demo_zone_00")
             self.assertEqual(tile["features"][1]["preset_modes"], ["Schema", "Tijdelijk"])

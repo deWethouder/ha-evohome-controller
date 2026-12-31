@@ -8,6 +8,24 @@ def require(ok,reason="local week"):
 def number(v,lo,hi):
     return type(v) in (float,int) and math.isfinite(v) and lo<=v<=hi
 EMPTY="--:------"
+THERMOSTAT = re.compile(r"(03|04|12|22|34):[0-9]{6}")
+RF_TEMPERATURE_AGE = 3900
+
+
+def rf_temperature(fields):
+    """Decode a standalone RAMSES room temperature report."""
+    src = fields[4]
+    if (fields[2] != "I" or not THERMOSTAT.fullmatch(src)
+            or not re.fullmatch(r"---|[0-9]{3}", fields[3])
+            or fields[5:9] != [EMPTY, src, "30C9", "003"]
+            or not re.fullmatch(r"[0-9A-Fa-f]{6}", fields[9])):
+        return None
+    data = bytes.fromhex(fields[9])
+    if data[0] != (1 if src.startswith("03:") else 0):
+        return None
+    value = int.from_bytes(data[1:], "big", signed=True) / 100
+    return value if number(value, -5, 40) else None
+
 
 
 def radio(line,site):
@@ -71,20 +89,28 @@ def plan(doc,now,rows,changes,site):
         src=rows.get(z,{})
         age=src.get("age_s")
         v=src.get("measured")
-        valid=src.get("source")==SENSORS[z] and number(age,0,1200 if z==site["replacement"] else 3900) and number(v,-5,40)
+        adopted = src.get("adopted", False)
+        max_age = 1200 if z == site["replacement"] and not adopted else RF_TEMPERATURE_AGE
+        valid = (adopted or src.get("source") == SENSORS[z]) and number(age, 0, max_age) and number(v, -5, 40)
         c=changes.get(z,{})
         stamp=c.get("at")
         manual=c.get("target")
         inherited=c.get("origin")=="evotouch"
-        deadline=c.get("until") if inherited else (stamp+14400 if type(stamp) in (float,int) else None)
+        if inherited:
+            deadline = c.get("until")
+        elif c.get("origin") == "honeywell_round":
+            deadline = ev["next"]
+        else:
+            deadline = stamp + 14400 if type(stamp) in (float, int) else None
         ok=(number(stamp,ev["start"],now) and number(manual,5,22) and manual*2==int(manual*2)
              and number(deadline,now,float("inf")) and now<deadline and c.get("zone")==z)
         target=manual if ok else ev["target"]
         opened=src.get("reported_open") is True
         if opened:target=5
-        multiple=z!=site["replacement"] and sum(k==z for k in site["heads"].values())>1
+        multiple=not adopted and z!=site["replacement"] and sum(k==z for k in site["heads"].values())>1
+        source = src["source"] if adopted else ("HR92-gemiddelde" if multiple else SENSORS[z])
         result[z]=dict(name=site["names"][z],target=target,current=v if valid else None,
-            measured_at=now-age if valid else None,source="HR92-gemiddelde" if multiple else SENSORS[z],samples=src.get("samples",{}),multiple=multiple,manual=ok,window=opened,
+            measured_at=now-age if valid else None,source=source,samples=src.get("samples",{}),multiple=multiple,manual=ok,window=opened,
             changed=stamp if ok else ev["start"],scheduled=ev["target"],until=min(ev["next"],deadline) if ok else ev["next"])
     return result
 
@@ -106,9 +132,12 @@ def frames(rooms,site):
 
 from .follower import record
 
-def inspect(directory,now,aw,site):
+def inspect(directory,now,aw,site,*,adopted=None):
     SENSORS,HEADS,ID,FLOOR,RELAY=site["sensors"],site["heads"],site["controller"],site["floor"],site["relay"]
     AWTRIX=SENSORS[site["replacement"]]
+    adopted = adopted or {}
+    adopted_ids = set(adopted.values())
+    rf_readings = {}
     points={}
     seen=set()
     controller=False
@@ -138,6 +167,11 @@ def inspect(directory,now,aw,site):
                     if now-t<180:points["recent_rf"]=(t,True)
                 p=radio(line,site)
                 src=a[4]
+                if src in adopted_ids:
+                    value = rf_temperature(a)
+                    if value is not None and 0 <= now-t <= RF_TEMPERATURE_AGE:
+                        if t > rf_readings.get(src, (0,))[0]:
+                            rf_readings[src] = (t, value)
                 request=(src in HEADS and src.startswith("04:") and a[2]=="RQ"
                          and re.fullmatch(r"---|[0-9]{3}",a[3]) and a[5:7]==[ID,EMPTY]
                          and tuple(a[7:]) in {
@@ -173,6 +207,10 @@ def inspect(directory,now,aw,site):
         windows=[points.get("window/"+h,(0,None)) for h,k in HEADS.items() if k==z]
         rows[z]=dict(source=src,samples=samples,measured=v,age_s=now-t,reported_open=any(
             0<=now-at<3600 and val is True for at,val in windows))
+        adopted_id = adopted.get(z)
+        at, value = rf_readings.get(adopted_id, (0, None))
+        if value is not None:
+            rows[z].update(source=adopted_id, measured=value, age_s=now-at, samples={}, adopted=True)
     return rows,controller,seen,echoes,points
 
 def received(directory,start,ID):

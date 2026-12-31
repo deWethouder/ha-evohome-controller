@@ -258,6 +258,116 @@ class EvohomeControllerWeek extends HTMLElement{
 }
 if(!customElements.get("evohome-controller-week"))customElements.define("evohome-controller-week",EvohomeControllerWeek);
 
+class ThermostatPairing extends HTMLElement {
+ connectedCallback(){
+  if(this.querySelector("[data-zone]"))return;
+  const {t}=labels(language(this.hass));
+  this.innerHTML = `<button type="button" data-open>${t("Pair thermostat","Thermostaat koppelen")}</button><div hidden>
+   <p>${t("Choose the room first. Then put the Honeywell thermostat into pairing mode and send the request.","Kies eerst de kamer. Zet daarna de Honeywell-thermostaat in koppelmodus en verstuur het koppelverzoek.")}</p>
+   <label>${t("Room","Kamer")} <select data-zone></select></label>
+   <div class="actions space">
+    <button type="button" data-start>${t("Start Honeywell pairing","Start Honeywell-koppeling")}</button>
+    <button type="button" data-cancel hidden>${t("Cancel","Annuleren")}</button>
+   </div><p role="status" aria-live="polite"></p></div>`;
+  this.querySelector("[data-open]").onclick = () => this.open();
+  this.querySelector("[data-start]").onclick = () => this.request("start");
+  this.querySelector("[data-cancel]").onclick = () => this.request("cancel");
+  this.zone.onchange = () => this.paint();
+ }
+ disconnectedCallback(){clearTimeout(this.poll)}
+ get zone(){return this.querySelector("[data-zone]")}
+ open(){
+  this.querySelector("div").hidden = false;
+  this.paint();
+  return this.request("status");
+ }
+ async request(action){
+  const {t}=labels(language(this.hass));
+  clearTimeout(this.poll);
+  if(this.busy)return;
+  this.busy = true;
+  this.paint();
+  try {
+   const args = action === "start" ? {zone:this.zone.value} : {};
+   const model = await this.hass.callWS({type:"evohome_controller/bind_thermostat", action, ...args});
+   this.error = "";
+   const zone = model.binding?.zone || this.zone.value;
+   if(!this.model){
+    this.zone.replaceChildren(new Option(t("Choose a room","Kies een kamer"), ""), ...Object.entries(model.zones)
+     .map(([id, name]) => new Option(name, id)));
+   }
+   this.zone.value = zone;
+   this.model = model;
+  } catch (error) {
+   this.error = error.message || t("Controller unavailable.","HomeController is niet beschikbaar.");
+  } finally {
+   this.busy = false;
+   this.paint();
+   if(this.isConnected && this.running)this.poll = setTimeout(() => this.request("status"), 1000);
+  }
+ }
+ get running(){return ["waiting","sending","confirming","saving"].includes(this.model?.binding?.status)}
+ paint(){
+  const {t}=labels(language(this.hass));
+  const binding = this.model?.binding;
+  const waiting = binding?.status === "waiting";
+  this.zone.disabled = this.busy || this.running;
+  this.querySelector("[data-start]").disabled = this.busy || this.running || !this.zone.value;
+  const cancel = this.querySelector("[data-cancel]");
+  cancel.hidden = !waiting;
+  cancel.disabled = this.busy;
+  const status = this.querySelector("[role=status]");
+  if(!binding){status.textContent = this.error || "";return}
+  const messages = {
+   waiting:t("Put the thermostat in pairing mode. Time left: "+binding.seconds+" s.","Zet de thermostaat nu in koppelmodus. HomeController luistert nog "+binding.seconds+" s."),
+   sending:t("Honeywell pairing request received. The controller is sending a reply.","Honeywell-koppelverzoek ontvangen. HomeController stuurt het antwoord."),
+   confirming:t("Reply sent. Waiting for the thermostat to confirm\u2026","Antwoord verzonden. Wachten op bevestiging van de thermostaat…"),
+   saving:t("Confirmation received. Saving the pairing\u2026","Bevestiging ontvangen. De koppeling wordt opgeslagen…"),
+   paired:t("Thermostat "+binding.device+" paired with "+this.model.zones[binding.zone]+".","Thermostaat "+binding.device+" gekoppeld aan "+this.model.zones[binding.zone]+"."),
+   no_offer:t("No supported Honeywell pairing request received. Start pairing again.","Geen ondersteund Honeywell-koppelverzoek ontvangen. Start de koppeling opnieuw."),
+   no_confirmation:t("No confirmation received from the thermostat. Start pairing again.","Geen bevestiging van de thermostaat ontvangen. Start de koppeling opnieuw."),
+   cancelled:t("Pairing cancelled.","Koppelen geannuleerd."),
+   unavailable:t("Local zone control is unavailable for pairing.","De lokale zoneregeling is niet beschikbaar om te koppelen."),
+   send_failed:t("The pairing reply could not be sent.","Het koppelantwoord kon niet worden verzonden."),
+   save_failed:t("The thermostat confirmed, but the controller could not save the pairing.","De thermostaat heeft bevestigd, maar HomeController kon de koppeling niet opslaan.")
+  };
+  status.textContent = this.error || messages[binding.status] || "";
+ }
+}
+if(!customElements.get("evohome-thermostat-pairing"))
+ customElements.define("evohome-thermostat-pairing", ThermostatPairing);
+class ThermostatPairingCard extends HTMLElement {
+ constructor(){super();this.root=this.attachShadow({mode:"open"})}
+ setConfig(){}
+ getCardSize(){return 4}
+ connectedCallback(){this.render()}
+ set hass(hass){
+  this.client=hass;
+  if(this.pairing)this.pairing.hass=hass;
+  else if(this.isConnected)this.render();
+ }
+ render(){
+  if(!this.client||this.pairing)return;
+  const {t}=labels(language(this.client));
+  this.root.innerHTML = '<style>'+style+':host{height:auto}main{max-width:660px}select{max-width:100%;margin:4px}</style>'
+   + '<main><section><h2>'+t('Pair thermostat','Thermostaat koppelen')+'</h2></section></main>';
+  const section=this.root.querySelector("section");
+  if(!this.client.user?.is_admin){
+   const note=document.createElement("p");
+   note.textContent=t("Sign in as an administrator to pair a thermostat.","Log in als beheerder om een thermostaat te koppelen.");
+   section.append(note);
+   return;
+  }
+  this.pairing=document.createElement("evohome-thermostat-pairing");
+  this.pairing.hass=this.client;
+  section.append(this.pairing);
+  this.pairing.querySelector("button").hidden=true;
+  this.pairing.open();
+ }
+}
+if(!customElements.get("evohome-thermostat-pairing-card"))
+ customElements.define("evohome-thermostat-pairing-card", ThermostatPairingCard);
+
 class EquipmentCard extends HTMLElement {
  constructor(){super();this.r=this.attachShadow({mode:"open"})}
  setConfig(c){this.cfg=c}

@@ -82,9 +82,11 @@ async def setup(hass):
     await hass.http.async_register_static_paths([StaticPathConfig(URL,str(Path(__file__).with_name("week.js")),False)])
     ws.async_register_command(hass,week)
     ws.async_register_command(hass,sensor)
+    from .honeywell_pairing import bind_thermostat
+    ws.async_register_command(hass, bind_thermostat)
     from .equipment import equipment
     ws.async_register_command(hass,equipment)
     await panel_custom.async_register_panel(hass,"evohome-schema","evohome-controller-week",
         sidebar_title=None,sidebar_icon="mdi:calendar-clock",
-        module_url=URL+"?v=164",require_admin=True)
+        module_url=URL+"?v=165",require_admin=True)
     hass.data[DOMAIN+"_week_ui"]=True
