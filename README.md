@@ -30,7 +30,7 @@ The original 1.6.3 installation used Home Assistant Core 2026.12.2, RAMSES CC 0.
 
 | Component | What to check |
 | --- | --- |
-| [RAMSES CC](https://github.com/ramses-rf/ramses_cc) | Install the `ramses_cc` integration and configure the existing paired system. The Python library alone is insufficient. Pairing is outside this project. |
+| [RAMSES CC](https://github.com/ramses-rf/ramses_cc) | Install the `ramses_cc` integration and configure the existing paired system. The Python library alone is insufficient. Use the managed dashboard to pair a supported Honeywell thermostat to an existing zone. |
 | [MQTT](https://www.home-assistant.io/integrations/mqtt/) | A broker, the HA MQTT integration and a bidirectional gateway capable of transmitting with the required source addresses. The gateway must report transmit echoes and distinguish real reception. A receive-only setup cannot take over. |
 | RAMSES CC transport | `mqtt_use_ha` enabled, `mqtt_hgi_id` in the form `18:xxxxxx` with six digits and a non-empty `mqtt_topic` without wildcards. The integration appends `/<gateway>/rx` and `/<gateway>/tx`. |
 | Packet log | `packet_log.packet_log_path` points to a directory readable by HA containing `packet_log.log`. Relative paths start at the HA configuration directory. Keep the default `packet_log` prefix. Use timezone-aware timestamps, negative RSSI for received frames and `...` for echoes. |
@@ -48,6 +48,7 @@ English is the default. Select Dutch in your Home Assistant profile for Dutch ca
 
 - **Without a dashboard** open Settings → Devices & services → Evohome Controller → Configure. Edit a day, copy days, copy a week between zones, replace the temperature sensor or select contacts and boiler readings. Copying replaces the destination schedule.
 - **With the dashboard** open `/evohome-lokaal` if that path was available at setup. Drag time blocks, select one to edit its temperature, then save. Editing requires administrator access. The local schedule is separate from the EvoTouch weekly program.
+- **Honeywell Round** can be paired to an existing room from **Pair thermostat** while Home Assistant is the active local controller. Start pairing in the dashboard, then select **Co** on the Round and send the request. The paired Round measures the room temperature, and dial changes last until the next scheduled switch.
 - **Schedules** support 1–8 switch points per day, 5–22 °C in half-degree steps and at least ten minutes between points, including across the week boundary. Verify your HA time zone.
 - **Windows** combine HR92 detection with optional `binary_sensor` or `input_boolean` contacts. In local mode one open source reduces the whole zone to 5 °C and excludes its radiator demand. An unavailable contact alone does not count as open.
 - **Multiple radiators** use the mean of valid head temperatures and the highest eligible demand. The HCE80 continues to calculate its own demand. The BDR91 may respond to a system demand. A gateway echo alone cannot prove valve travel or boiler operation.

@@ -1,4 +1,4 @@
-# Evohome Controller 1.6.5
+# Evohome Controller 1.7.0
 
 [English](README.md) · **Nederlands**
 
@@ -23,6 +23,10 @@ De afbeeldingen tonen de Engelse interface met voorbeeldgegevens. De kaarten vol
 3. Herstart Home Assistant. Open daarna de tweede knop voor de configuratie. Controleer sensoren en zone-indeling met de zender uit.
 
 Zonder HACS kun je de [release downloaden](https://github.com/deWethouder/ha-evohome-controller/releases/latest) en de [handmatige installatie](#installatie) volgen.
+
+## Honeywell Round koppelen
+
+Open in het dashboard **Thermostaat koppelen**. Kies een bestaande kamer en start de koppeling terwijl Home Assistant de lokale regelaar is. Kies daarna op de Round de stand **Co** en verstuur het koppelverzoek. De Round wordt na bevestiging de temperatuurbron voor die kamer. Een wijziging aan de ring geldt tot het volgende schakelmoment.
 
 ## Welke regelaar is actief?
 
